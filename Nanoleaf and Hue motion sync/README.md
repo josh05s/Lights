@@ -35,6 +35,8 @@ The program reads the Hue bridge's local event stream and calls the Nanoleaf's l
 
    **Motion sensor (optional).** To turn the Nanoleaf on as soon as the sensor sees motion, list the sensors with `curl -sk -H "hue-application-key: <app-key>" https://<bridge-ip>/clip/v2/resource/motion`. Copy the `id` of your sensor. That is `HUE_MOTION_ID`. Leave it blank to follow the room only.
 
+   **Light ids (recommended).** Set `HUE_LIGHT_IDS` to the comma-separated ids of every light in the room, so the panels turn off as soon as the lights do. `MANAGING.md` has a command that prints them. Leave it blank to use the room group instead, which reports changes about a second later.
+
 4. **Nanoleaf token.** Hold the Nanoleaf controller's power button for 5–7 seconds until the LED flashes, then within 30 seconds run:
 
    ```bash
@@ -64,6 +66,6 @@ Stop with Ctrl-C.
 
 - The bridge uses a self-signed certificate, so the program does not verify it. Only run it on a LAN you trust.
 - The Nanoleaf only follows on/off. If a Hue automation fires during a Nanoleaf effect, Hue may override the effect. Hue does not restore it afterwards.
-- Motion turns the Nanoleaf on about 0.4–0.8 s before the Hue bridge reports the lights on. The bulbs themselves may be slightly later. The Hue room still decides when the panels turn off.
+- Motion turns the Nanoleaf on about 0.4–0.8 s before the Hue bridge reports the lights on. The bulbs themselves may be slightly later. With `HUE_LIGHT_IDS` set, the panels turn off about 0.1 s after the bridge reports the lights off.
 - Nanoleaf Essentials (Matter) products may use a different API from the OpenAPI on port 16021 that this targets. Check before relying on it.
 - Tested on real hardware: turn-on from motion, and turn-off when the room goes off. Not yet tested: the 5-second flash-off when the lights don't come on (for example in daylight).

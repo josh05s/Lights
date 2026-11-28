@@ -85,11 +85,33 @@ rm ~/Library/LaunchAgents/local.hue-nanoleaf-sync.plist
 | Bridge or controller IP changed | Reserve the new IP in your router, update `.env`, then restart |
 | Different room | Find the room's group ID (README step 3), set `HUE_GROUP_ID` in `.env`, then restart |
 | Motion trigger on or off | Set `HUE_MOTION_ID` to the sensor's ID (README step 3) to turn the Nanoleaf on at motion. Leave it blank to follow the room only. Then restart |
+| Lights added or removed in the room | Re-run the light-ID command (below), update `HUE_LIGHT_IDS`, then restart |
 | Nanoleaf effect on turn-on | Set `NANOLEAF_EFFECT` to the exact effect name. Leave blank for a plain on. Then restart |
 | Any `.env` change | Restart. The program reads `.env` only at startup |
 | Edited the plist | Stop, then start (restart doesn't reload the plist). Check it with `plutil -lint ~/Library/LaunchAgents/local.hue-nanoleaf-sync.plist` first |
 
 Keep `.env` private. Never paste its contents into chat, email or a commit.
+
+## Find the room's light IDs
+
+This prints the ids of the lights in the room, separated by commas. Paste the output into `HUE_LIGHT_IDS` in `.env`, then restart. It only reads from the bridge.
+
+```bash
+set -a; source ~/Projects/Lights/"Nanoleaf and Hue motion sync"/.env; set +a
+python3 - <<'PY'
+import json, os, ssl, urllib.request
+ctx = ssl._create_unverified_context()
+def get(path):
+    req = urllib.request.Request(f"https://{os.environ['HUE_BRIDGE_IP']}{path}",
+                                 headers={"hue-application-key": os.environ["HUE_APP_KEY"]})
+    with urllib.request.urlopen(req, context=ctx, timeout=10) as r:
+        return json.load(r)["data"]
+gid = os.environ["HUE_GROUP_ID"]
+room = next(r for r in get("/clip/v2/resource/room") if any(s.get("rid") == gid for s in r.get("services", [])))
+devices = {c["rid"] for c in room.get("children", []) if c.get("rtype") == "device"}
+print(",".join(l["id"] for l in get("/clip/v2/resource/light") if l.get("owner", {}).get("rid") in devices))
+PY
+```
 
 ## Updating the code
 
@@ -165,6 +187,7 @@ curl -X PUT "http://$NANOLEAF_IP:16021/api/v1/$NANOLEAF_TOKEN/state" -H "Content
 | The Nanoleaf effect stopped | Hue overrides a Nanoleaf effect when a Hue automation runs, and doesn't restore it. This is Hue's behaviour, not a sync fault. |
 | The Nanoleaf flashes on, then off, after motion | Expected when the Hue lights stay off (for example in daylight). To stop it, blank `HUE_MOTION_ID` in `.env` and restart. |
 | The Nanoleaf comes on before the Hue lights | Expected. Motion turns it on right away, about 0.4–0.8 s before the bridge reports the lights on. |
+| The Nanoleaf turns off about a second after the lights | `HUE_LIGHT_IDS` is blank, or it's missing a light in the room. Run the light-ID command and restart. |
 
 ## Maintenance
 
@@ -178,6 +201,7 @@ curl -X PUT "http://$NANOLEAF_IP:16021/api/v1/$NANOLEAF_TOKEN/state" -H "Content
 
 - It keeps one open connection to the Hue bridge and waits for events. It doesn't poll, so it uses very little power.
 - Motion from the sensor turns the Nanoleaf on straight away. The Hue room's on/off state decides when it turns off. If the room doesn't come on within 5 seconds of motion, the panels turn off again.
+- With `HUE_LIGHT_IDS` set, the room's state comes from the individual lights. The panels turn off about 0.1 s after the bridge reports the lights off. Without it, they follow the room group, which reports about a second later.
 - It only switches the Nanoleaf on or off. It doesn't set colour or brightness.
 - It doesn't touch the Nanoleaf PC screen lights.
 - The bridge uses a self-signed certificate, which the program doesn't verify. Only run it on a network you trust.
@@ -235,4 +259,5 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.hue-nanoleaf-sync.
 | `NANOLEAF_TOKEN` | yes | Nanoleaf token (secret) |
 | `NANOLEAF_EFFECT` | no | Effect to play on turn-on. Blank for a plain on. |
 | `HUE_MOTION_ID` | no | Motion sensor ID. Turns the Nanoleaf on at motion. Blank follows the room only. |
+| `HUE_LIGHT_IDS` | no | Comma-separated ids of every light in the room. The panels turn off as soon as the lights do. Blank uses the room group, which is about a second slower. |
 | `TIMING` | no | Set to `1` to log each Hue event and Nanoleaf request time. Adds log noise. |
