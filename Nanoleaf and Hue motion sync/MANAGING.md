@@ -154,6 +154,12 @@ Current room state (`True` = on):
 curl -sk -H "hue-application-key: $HUE_APP_KEY" "https://$HUE_BRIDGE_IP/clip/v2/resource/grouped_light/$HUE_GROUP_ID" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["on"]["on"])'
 ```
 
+Mac kept awake while on power (expect a `caffeinate` line; none means the Mac can sleep):
+
+```bash
+pmset -g assertions | grep caffeinate
+```
+
 Turn the panels on by hand (this changes the lights; use `false` to turn them off):
 
 ```bash
@@ -182,7 +188,8 @@ curl -X PUT "http://$NANOLEAF_IP:16021/api/v1/$NANOLEAF_TOKEN/state" -H "Content
 | `401` or `403` from the Hue bridge | The app key is invalid. Rotate it. |
 | `Missing HUE_...` in the log | `.env` is missing, or a value is blank. Fix it, then restart. |
 | The same error repeats every minute | The program exits on a config error, and launchd restarts it every 60 seconds. Stop the service, fix the problem, then start it. |
-| The Nanoleaf turned on late | The Mac was asleep and missed events. The program re-reads the room state when it reconnects, which can take up to 5 minutes after wake. |
+| The Nanoleaf turned on late | The Mac was asleep and missed events. This happens on battery, or after you chose Sleep or closed the lid. The program re-reads the room state when it reconnects, which can take up to 5 minutes after wake. |
+| The Nanoleaf stays on after the Hue lights go off | The Mac was asleep, so the program missed the change. It corrects itself after wake (about 15 seconds in testing). While on power, check that a `caffeinate` line appears in the Mac health check above. |
 | An `Error` line with a reconnect, and nothing else, after about 5 minutes idle | The bridge sent no events for 5 minutes, so the program timed out and reconnected. This is harmless. |
 | The Nanoleaf effect stopped | Hue overrides a Nanoleaf effect when a Hue automation runs, and doesn't restore it. This is Hue's behaviour, not a sync fault. |
 | The Nanoleaf flashes on, then off, after motion | Expected when the Hue lights stay off (for example in daylight). To stop it, blank `HUE_MOTION_ID` in `.env` and restart. |
@@ -194,7 +201,7 @@ curl -X PUT "http://$NANOLEAF_IP:16021/api/v1/$NANOLEAF_TOKEN/state" -H "Content
 - Check the log now and then for repeated `Error` lines.
 - After a macOS update, check the service still starts and the Local Network permission is still granted.
 - After any router change, confirm the two IP reservations still match `.env`.
-- The Mac must stay on and logged in. Events that arrive while it sleeps are missed.
+- The Mac must stay logged in. While it's on power, the program keeps it awake (see How it behaves). On battery it sleeps normally, and the room state is corrected when it wakes, but events during sleep are not replayed.
 - After changing code, commit and push so the repo stays current.
 
 ## How it behaves
@@ -204,6 +211,7 @@ curl -X PUT "http://$NANOLEAF_IP:16021/api/v1/$NANOLEAF_TOKEN/state" -H "Content
 - With `HUE_LIGHT_IDS` set, the room's state comes from the individual lights. The panels turn off about 0.1 s after the bridge reports the lights off. Without it, they follow the room group, which reports about a second later.
 - It only switches the Nanoleaf on or off. It doesn't set colour or brightness.
 - It doesn't touch the Nanoleaf PC screen lights.
+- On power, the program runs under `caffeinate -s`, which stops the Mac from sleeping by itself. The screen can still sleep. On battery the Mac sleeps as usual. Choosing Sleep yourself or closing the lid still sleeps the Mac.
 - The bridge uses a self-signed certificate, which the program doesn't verify. Only run it on a network you trust.
 
 ## Recreating the LaunchAgent on another Mac
@@ -219,6 +227,8 @@ The plist isn't in git because it contains home paths. To recreate it, save this
     <string>local.hue-nanoleaf-sync</string>
     <key>ProgramArguments</key>
     <array>
+        <string>/usr/bin/caffeinate</string>
+        <string>-s</string>
         <string>/usr/bin/python3</string>
         <string>/Users/YOUR_NAME/Projects/Lights/Nanoleaf and Hue motion sync/hue_nanoleaf_sync.py</string>
     </array>

@@ -10,7 +10,7 @@ The program reads the Hue bridge's local event stream and calls the Nanoleaf's l
 
 - Python 3.9+ (no third-party packages)
 - A Hue bridge and a Nanoleaf controller on the same LAN
-- A machine that stays on and is on that network (Raspberry Pi, NAS, Mac mini, etc.). A laptop that sleeps will miss events.
+- A machine that stays on and is on that network (Raspberry Pi, NAS, Mac mini, etc.). On a Mac, the LaunchAgent keeps it awake while on power. On battery the Mac sleeps and misses events until it wakes.
 
 ## One-time setup
 
@@ -67,5 +67,6 @@ Stop with Ctrl-C.
 - The bridge uses a self-signed certificate, so the program does not verify it. Only run it on a LAN you trust.
 - The Nanoleaf only follows on/off. If a Hue automation fires during a Nanoleaf effect, Hue may override the effect. Hue does not restore it afterwards.
 - Motion turns the Nanoleaf on about 0.4–0.8 s before the Hue bridge reports the lights on. The bulbs themselves may be slightly later. With `HUE_LIGHT_IDS` set, the panels turn off about 0.1 s after the bridge reports the lights off.
+- On a MacBook running the LaunchAgent, the Mac stays awake while on power, so the sync keeps running. Choosing Sleep yourself or closing the lid still sleeps it. On battery it sleeps as usual.
 - Nanoleaf Essentials (Matter) products may use a different API from the OpenAPI on port 16021 that this targets. Check before relying on it.
 - Tested on real hardware: turn-on from motion, and turn-off when the room goes off. Not yet tested: the 5-second flash-off when the lights don't come on (for example in daylight).
