@@ -1,5 +1,7 @@
 # Hue → Nanoleaf sync
 
+For day-to-day management (start, stop, logs, updates, troubleshooting), see [MANAGING.md](MANAGING.md).
+
 When the Hue room turns on (for example from the Hue motion sensor automation), the Nanoleaf panels turn on too. When the room turns off, they turn off.
 
 The program reads the Hue bridge's local event stream and calls the Nanoleaf's local REST API. Nothing goes through the cloud.
