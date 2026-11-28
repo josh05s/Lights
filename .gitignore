@@ -1,0 +1,11 @@
+# Secrets: real values live in .env. Only .env.example is committed.
+.env
+.env.*
+!.env.example
+VALUES.md
+
+# Python bytecode
+__pycache__/
+
+# Local Claude Code settings
+.claude/
