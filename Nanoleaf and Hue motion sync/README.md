@@ -2,7 +2,7 @@
 
 For day-to-day management (start, stop, logs, updates, troubleshooting), see [MANAGING.md](MANAGING.md).
 
-When the Hue room turns on (for example from the Hue motion sensor automation), the Nanoleaf panels turn on too. When the room turns off, they turn off.
+When the Hue motion sensor sees motion, the Nanoleaf panels turn on straight away, without waiting for the Hue lights. The Hue room's on/off state then takes over: when the room turns off, the panels turn off too. If the Hue lights don't come on within 5 seconds of motion (for example in daylight, when Hue's own rules keep them off), the panels turn off again.
 
 The program reads the Hue bridge's local event stream and calls the Nanoleaf's local REST API. Nothing goes through the cloud.
 
@@ -33,6 +33,8 @@ The program reads the Hue bridge's local event stream and calls the Nanoleaf's l
 
    In that room's `services` list, take the `rid` of the entry with `"rtype": "grouped_light"`. That is `HUE_GROUP_ID`.
 
+   **Motion sensor (optional).** To turn the Nanoleaf on as soon as the sensor sees motion, list the sensors with `curl -sk -H "hue-application-key: <app-key>" https://<bridge-ip>/clip/v2/resource/motion`. Copy the `id` of your sensor. That is `HUE_MOTION_ID`. Leave it blank to follow the room only.
+
 4. **Nanoleaf token.** Hold the Nanoleaf controller's power button for 5–7 seconds until the LED flashes, then within 30 seconds run:
 
    ```bash
@@ -54,7 +56,7 @@ Stop with Ctrl-C.
 
 ## Checks
 
-- Trigger the motion sensor. The log should show `Nanoleaf on`.
+- Trigger the motion sensor. The log should show `Nanoleaf on (motion)`, then the Hue room turning on within about a second.
 - When the Hue room turns off, the log should show `Nanoleaf off`.
 - Briefly drop the bridge or Wi-Fi. The log should show a reconnect, and syncing should continue afterwards.
 
@@ -62,6 +64,6 @@ Stop with Ctrl-C.
 
 - The bridge uses a self-signed certificate, so the program does not verify it. Only run it on a LAN you trust.
 - The Nanoleaf only follows on/off. If a Hue automation fires during a Nanoleaf effect, Hue may override the effect. Hue does not restore it afterwards.
-- The Nanoleaf follows the room's on/off state, which Hue's motion automation controls. It does not read the raw sensor, so the sensor's timeout applies.
+- Motion turns the Nanoleaf on about 0.4–0.8 s before the Hue bridge reports the lights on. The bulbs themselves may be slightly later. The Hue room still decides when the panels turn off.
 - Nanoleaf Essentials (Matter) products may use a different API from the OpenAPI on port 16021 that this targets. Check before relying on it.
-- Nothing here has been tested against real hardware yet. Run the checks above first.
+- Tested on real hardware: turn-on from motion, and turn-off when the room goes off. Not yet tested: the 5-second flash-off when the lights don't come on (for example in daylight).

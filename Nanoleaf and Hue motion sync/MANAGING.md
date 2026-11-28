@@ -1,6 +1,6 @@
 # Managing the Hue → Nanoleaf motion sync
 
-The program mirrors the Hue room's on/off state onto the Nanoleaf panels. It runs on this Mac as a LaunchAgent (launchd), so it starts at login and restarts itself after an error.
+The program turns the Nanoleaf panels on as soon as the Hue motion sensor sees motion, then follows the Hue room's on/off state. It runs on this Mac as a LaunchAgent (launchd), so it starts at login and restarts itself after an error.
 
 - Project folder: `~/Projects/Lights/Nanoleaf and Hue motion sync`
 - Repo (private): https://github.com/josh05s/Lights
@@ -84,6 +84,7 @@ rm ~/Library/LaunchAgents/local.hue-nanoleaf-sync.plist
 |---|---|
 | Bridge or controller IP changed | Reserve the new IP in your router, update `.env`, then restart |
 | Different room | Find the room's group ID (README step 3), set `HUE_GROUP_ID` in `.env`, then restart |
+| Motion trigger on or off | Set `HUE_MOTION_ID` to the sensor's ID (README step 3) to turn the Nanoleaf on at motion. Leave it blank to follow the room only. Then restart |
 | Nanoleaf effect on turn-on | Set `NANOLEAF_EFFECT` to the exact effect name. Leave blank for a plain on. Then restart |
 | Any `.env` change | Restart. The program reads `.env` only at startup |
 | Edited the plist | Stop, then start (restart doesn't reload the plist). Check it with `plutil -lint ~/Library/LaunchAgents/local.hue-nanoleaf-sync.plist` first |
@@ -143,7 +144,9 @@ curl -X PUT "http://$NANOLEAF_IP:16021/api/v1/$NANOLEAF_TOKEN/state" -H "Content
 |---|---|
 | `Started. Hue room is on/off...` | Startup. The Nanoleaf is not changed at startup. |
 | `Listening for Hue events` | Connected to the bridge |
-| `Nanoleaf on (Hue room on)` / `Nanoleaf off (Hue room off)` | A sync happened |
+| `Nanoleaf on (motion)` | The sensor saw motion, so the panels came on before the Hue lights |
+| `Nanoleaf on (Hue room on)` / `Nanoleaf off (Hue room off)` | The Hue room changed, and the panels followed |
+| `Nanoleaf off (Hue lights did not come on within 5 s)` | Motion turned the panels on, but the Hue room didn't follow (for example in daylight), so they turned back off |
 | `Hue event stream closed` | The bridge ended the stream. The program reconnects. |
 | `Error: ...` then `Reconnecting in Ns` | A request or connection failed. It retries with increasing waits, up to 60 seconds. |
 
@@ -160,6 +163,8 @@ curl -X PUT "http://$NANOLEAF_IP:16021/api/v1/$NANOLEAF_TOKEN/state" -H "Content
 | The Nanoleaf turned on late | The Mac was asleep and missed events. The program re-reads the room state when it reconnects, which can take up to 5 minutes after wake. |
 | An `Error` line with a reconnect, and nothing else, after about 5 minutes idle | The bridge sent no events for 5 minutes, so the program timed out and reconnected. This is harmless. |
 | The Nanoleaf effect stopped | Hue overrides a Nanoleaf effect when a Hue automation runs, and doesn't restore it. This is Hue's behaviour, not a sync fault. |
+| The Nanoleaf flashes on, then off, after motion | Expected when the Hue lights stay off (for example in daylight). To stop it, blank `HUE_MOTION_ID` in `.env` and restart. |
+| The Nanoleaf comes on before the Hue lights | Expected. Motion turns it on right away, about 0.4–0.8 s before the bridge reports the lights on. |
 
 ## Maintenance
 
@@ -172,6 +177,7 @@ curl -X PUT "http://$NANOLEAF_IP:16021/api/v1/$NANOLEAF_TOKEN/state" -H "Content
 ## How it behaves
 
 - It keeps one open connection to the Hue bridge and waits for events. It doesn't poll, so it uses very little power.
+- Motion from the sensor turns the Nanoleaf on straight away. The Hue room's on/off state decides when it turns off. If the room doesn't come on within 5 seconds of motion, the panels turn off again.
 - It only switches the Nanoleaf on or off. It doesn't set colour or brightness.
 - It doesn't touch the Nanoleaf PC screen lights.
 - The bridge uses a self-signed certificate, which the program doesn't verify. Only run it on a network you trust.
@@ -203,10 +209,6 @@ The plist isn't in git because it contains home paths. To recreate it, save this
     </dict>
     <key>ThrottleInterval</key>
     <integer>60</integer>
-    <key>ProcessType</key>
-    <string>Background</string>
-    <key>LowPriorityIO</key>
-    <true/>
     <key>StandardOutPath</key>
     <string>/Users/YOUR_NAME/Library/Logs/hue-nanoleaf-sync.log</string>
     <key>StandardErrorPath</key>
@@ -232,3 +234,5 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.hue-nanoleaf-sync.
 | `NANOLEAF_IP` | yes | Panels controller address |
 | `NANOLEAF_TOKEN` | yes | Nanoleaf token (secret) |
 | `NANOLEAF_EFFECT` | no | Effect to play on turn-on. Blank for a plain on. |
+| `HUE_MOTION_ID` | no | Motion sensor ID. Turns the Nanoleaf on at motion. Blank follows the room only. |
+| `TIMING` | no | Set to `1` to log each Hue event and Nanoleaf request time. Adds log noise. |

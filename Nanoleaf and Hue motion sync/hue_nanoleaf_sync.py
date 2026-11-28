@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
-"""Mirror a Hue room's on/off state onto Nanoleaf panels.
+"""Sync Nanoleaf panels with a Hue room, using the Hue motion sensor as an early trigger.
 
-Hue's own motion automation switches the room's lights on. This program listens
-to the Hue bridge's local event stream and switches the Nanoleaf on or off to
-match. Standard library only (Python 3.9+).
+Motion from the Hue motion sensor turns the Nanoleaf on straight away, without
+waiting for the Hue bridge to switch the room's lights on. After that the Hue
+room's on/off state takes over: the Nanoleaf follows it and turns off when the
+room turns off. If the room doesn't come on within FLASH_SECONDS of motion (for
+example in daylight, when Hue's own rules keep the lights off), the Nanoleaf
+turns off again.
+
+Listens to the Hue bridge's local event stream. Standard library only (Python 3.9+).
 """
 
 import json
 import os
 import ssl
 import sys
+import threading
 import time
 import urllib.request
 
 NANOLEAF_PORT = 16021
 MAX_BACKOFF_SECONDS = 60
 STREAM_TIMEOUT_SECONDS = 300
+FLASH_SECONDS = 5
 
 # The Hue bridge serves HTTPS with a self-signed certificate, so certificate
 # checks are skipped for bridge requests. Only run this on a network you trust.
@@ -25,7 +32,9 @@ BRIDGE_TLS.verify_mode = ssl.CERT_NONE
 
 
 def log(message):
-    print(time.strftime("%Y-%m-%d %H:%M:%S"), message, flush=True)
+    now = time.time()
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+    print(f"{stamp}.{int(now * 1000) % 1000:03d}", message, flush=True)
 
 
 def load_dotenv(path):
@@ -52,9 +61,11 @@ def load_config():
         "hue_ip": required("HUE_BRIDGE_IP"),
         "hue_key": required("HUE_APP_KEY"),
         "group_id": required("HUE_GROUP_ID"),
+        "motion_id": os.environ.get("HUE_MOTION_ID", "").strip(),  # optional: blank turns motion triggering off
         "nano_ip": required("NANOLEAF_IP"),
         "nano_token": required("NANOLEAF_TOKEN"),
         "effect": os.environ.get("NANOLEAF_EFFECT", "").strip(),
+        "timing": os.environ.get("TIMING", "").strip().lower() in ("1", "true", "yes", "on"),
     }
 
 
@@ -84,11 +95,61 @@ def nanoleaf_put(cfg, resource, payload):
         pass
 
 
-def apply_room_state(cfg, on):
+def apply_room_state(cfg, on, reason="Hue room"):
+    started = time.monotonic()
     nanoleaf_put(cfg, "state", {"on": {"value": on}})
     if on and cfg["effect"]:
         nanoleaf_put(cfg, "effects", {"select": cfg["effect"]})
-    log(f"Nanoleaf {'on' if on else 'off'} (Hue room {'on' if on else 'off'})")
+    timing = ""
+    if cfg["timing"]:
+        timing = f" [Nanoleaf PUT took {(time.monotonic() - started) * 1000:.0f} ms]"
+    log(f"Nanoleaf {'on' if on else 'off'} ({reason}){timing}")
+
+
+class NanoleafSync:
+    """Keeps the Nanoleaf in step with the Hue room, with motion as an early 'on' trigger."""
+
+    def __init__(self, cfg, room_on):
+        self.cfg = cfg
+        self.lock = threading.Lock()
+        self.room_on = room_on  # last Hue room state seen
+        self.nano_on = room_on  # last state sent to the Nanoleaf (adopted at startup, no PUT)
+        self.gen = 0  # bumped whenever a pending flash-off should be cancelled
+
+    def _set(self, on, reason):
+        """Send on/off to the Nanoleaf. Caller must hold self.lock."""
+        apply_room_state(self.cfg, on, reason)
+        self.nano_on = on
+
+    def room_changed(self, on):
+        """The Hue room turned on or off: follow it."""
+        with self.lock:
+            self.room_on = on
+            self.gen += 1
+            if on != self.nano_on:
+                self._set(on, f"Hue room {'on' if on else 'off'}")
+
+    def motion(self):
+        """Motion detected: turn on now, and flash off again if the room doesn't follow."""
+        with self.lock:
+            if self.nano_on:
+                return
+            self.gen += 1
+            self._set(True, "motion")
+            if not self.room_on:
+                timer = threading.Timer(FLASH_SECONDS, self._flash_expired, args=(self.gen,))
+                timer.daemon = True
+                timer.start()
+
+    def _flash_expired(self, gen):
+        with self.lock:
+            # Ignore if the room came on, the state changed, or a newer motion event took over.
+            if gen != self.gen or self.room_on or not self.nano_on:
+                return
+            try:
+                self._set(False, f"Hue lights did not come on within {FLASH_SECONDS} s")
+            except Exception as exc:  # the timer thread must not die silently
+                log(f"Error turning Nanoleaf off: {exc!r}")
 
 
 def iter_sse_data(lines):
@@ -124,32 +185,93 @@ def room_on_from_event(payload, group_id):
     return value
 
 
+def motion_from_event(payload, motion_id):
+    """Return the motion sensor's reported motion (True/False) if this payload has it, else None."""
+    try:
+        events = json.loads(payload)
+    except ValueError:
+        return None
+    if not isinstance(events, list):
+        return None
+    value = None
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        for resource in event.get("data", []):
+            if resource.get("id") != motion_id:
+                continue
+            motion = resource.get("motion")
+            if not isinstance(motion, dict):
+                continue
+            if isinstance(motion.get("motion"), bool):
+                value = motion["motion"]
+            else:
+                report = motion.get("motion_report")
+                if isinstance(report, dict) and isinstance(report.get("motion"), bool):
+                    value = report["motion"]
+    return value
+
+
+def describe_event(payload):
+    """Summarise the resources in an event payload for timing logs, e.g. 'light:1a2b3c4d on=True'."""
+    try:
+        events = json.loads(payload)
+    except ValueError:
+        return ["unparseable payload"]
+    parts = []
+    if not isinstance(events, list):
+        return parts
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        for resource in event.get("data", []):
+            detail = []
+            on = resource.get("on")
+            if isinstance(on, dict) and "on" in on:
+                detail.append(f"on={on['on']}")
+            motion = resource.get("motion")
+            if isinstance(motion, dict):
+                if "motion" in motion:
+                    detail.append(f"motion={motion['motion']}")
+                report = motion.get("motion_report")
+                if isinstance(report, dict) and "motion" in report:
+                    detail.append(f"motion={report['motion']}")
+            rtype = resource.get("type", "?")
+            rid = str(resource.get("id", "?"))[:8]
+            parts.append(" ".join([f"{rtype}:{rid}", *detail]))
+    return parts
+
+
 def main():
     load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
     cfg = load_config()
-    last = None  # last room state we have acted on
+    nano = None  # created once we know the room's state
     delay = 1
     while True:
         try:
             # Re-read the room on every (re)connect so changes missed while
             # disconnected are still applied.
             state = read_room_on(cfg)
-            if last is None:
-                last = state
-                log(f"Started. Hue room is {'on' if state else 'off'}; Nanoleaf follows the next change.")
-            elif state != last:
-                apply_room_state(cfg, state)
-                last = state
+            if nano is None:
+                nano = NanoleafSync(cfg, room_on=state)
+                log(f"Started. Hue room is {'on' if state else 'off'}; Nanoleaf follows motion and the room.")
+            else:
+                nano.room_changed(state)
 
             req = hue_request(cfg, "/eventstream/clip/v2", accept="text/event-stream")
             with urllib.request.urlopen(req, context=BRIDGE_TLS, timeout=STREAM_TIMEOUT_SECONDS) as resp:
                 log("Listening for Hue events")
                 delay = 1
                 for payload in iter_sse_data(resp):
-                    state = room_on_from_event(payload, cfg["group_id"])
-                    if state is not None and state != last:
-                        apply_room_state(cfg, state)
-                        last = state
+                    if cfg["timing"]:
+                        summary = describe_event(payload)
+                        if summary:
+                            log("event: " + ", ".join(summary))
+                    room = room_on_from_event(payload, cfg["group_id"])
+                    if room is not None and room != nano.room_on:
+                        nano.room_changed(room)
+                    if cfg["motion_id"] and motion_from_event(payload, cfg["motion_id"]):
+                        nano.motion()
             log("Hue event stream closed")
         except KeyboardInterrupt:
             raise
